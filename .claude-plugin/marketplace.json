@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "bonkrake",
+  "owner": {
+    "name": "nikita-graf",
+    "url": "https://github.com/nikita-graf"
+  },
+  "metadata": {
+    "description": "Bonkrake: Swiss grocery receipt analysis (Migros, Coop, Lidl)."
+  },
+  "plugins": [
+    {
+      "name": "bonkrake",
+      "version": "1.0.0",
+      "source": "./",
+      "description": "Migros, Coop and Lidl receipt fetching and grocery spending analysis via the built-in browser."
+    }
+  ]
+}
