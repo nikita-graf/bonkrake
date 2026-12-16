@@ -16,12 +16,12 @@ Coop store names are place names only — **filter Coop by `formats` (`formatId`
 
 ## Tab & sign-in flow
 
-1. Open `https://www.supercard.ch/de/profitieren/vorteile/meine-einkaeufe.html` in its own tab (`preview_start`). A Supercard ID session from `coop.ch` signs in automatically (`?scid-oidc-login=1`).
-2. Run `scripts/dist/coop.js` and `await window.__bonkrake.run(...)` directly.
+1. Open `https://www.supercard.ch/de/profitieren/vorteile/meine-einkaeufe.html` in its own browser tab. A Supercard ID session from `coop.ch` signs in automatically (`?scid-oidc-login=1`).
+2. Run `scripts/dist/coop.js` (only if `window.__bonkrake` is not yet defined) and `await window.__bonkrake.run(...)` directly.
 3. Only if it returns `{ state: 'needs_login' }` (or manual check `Boolean((await fetch('/bin/coop/supercard/oidc/pwa/configs.json').then(r=>r.ok?r.json():{})).jwtToken)` is `false` — never return the raw `jwtToken` string):
    - Click the site's own login link/button on `www.supercard.ch` so the application generates its own OIDC `state` and `nonce`.
-   - When email and password are on one page, call `browser_form_request` without `first_step`, then `browser_form_status`.
-   - If declined, ask the user to sign in in the pane themselves, then reopen the Meine Einkäufe page and re-check.
+   - Ask the user to complete sign-in directly in the browser pane (never type passwords or verification codes).
+   - Reopen the Meine Einkäufe page and re-check afterwards.
 
 ## API & PDF format
 

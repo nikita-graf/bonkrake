@@ -17,6 +17,11 @@ import {
   sanitizeCsvFilename,
   toCsv,
   aggregate,
+  searchItems,
+  comparePeriods,
+  priceHistory,
+  cadence,
+  queryReceipts,
   createRuntime
 } from '../skills/bonkrake/scripts/core.js';
 import { jsonRes, createBrowserContext } from './helpers.mjs';
@@ -230,6 +235,12 @@ test('dist bundles execute cleanly in isolated window context, enforce host allo
   vm.runInContext(fs.readFileSync(path.join(distDir, 'coop.js'), 'utf8'), coopCtx);
   assert.equal(coopWin.__bonkrake.state, undefined);
   assert.equal(coopWin.__bonkrake.toCsv, undefined);
+  assert.equal(typeof coopWin.__bonkrake.hasData, 'function');
+  assert.equal(typeof coopWin.__bonkrake.searchItems, 'function');
+  assert.equal(typeof coopWin.__bonkrake.comparePeriods, 'function');
+  assert.equal(typeof coopWin.__bonkrake.priceHistory, 'function');
+  assert.equal(typeof coopWin.__bonkrake.cadence, 'function');
+  assert.equal(typeof coopWin.__bonkrake.receipts, 'function');
 
   const coopTotals = await coopWin.__bonkrake.run({ from: '2026-12-01', to: '2026-12-31', totalsOnly: true, aggregate: true });
   assert.equal(coopTotals.state, 'done');
@@ -292,4 +303,235 @@ test('cleanup() cancels in-flight worker pool and invokes adapter.cleanup()', as
   assert.equal(detailCalls, 1);
   assert.ok(adapterCleaned >= 1);
   assert.equal(rt.getStatus().receiptCount, 0);
+});
+
+const QUERY_FIXTURE = {
+  receipts: [
+    { source: 'coop', date: '2026-10-01', store: 'Bern', format: 'retail', receiptId: 'r1', total: 14.0, hasDetail: true },
+    { source: 'coop', date: '2026-10-10', store: 'Bern', format: 'retail', receiptId: 'r2', total: 8.5, hasDetail: true },
+    { source: 'coop', date: '2026-10-20', store: 'Zürich', format: 'city', receiptId: 'r3', total: 22.0, hasDetail: true },
+    { source: 'lidl', date: '2026-11-05', store: 'Zürich (Fil.Nr. 1)', format: '', receiptId: 'r4', total: 18.0, hasDetail: true },
+    { source: 'coop', date: '2026-11-15', store: 'Bern', format: 'retail', receiptId: 'r5', total: 15.0, hasDetail: true },
+    { source: 'coop', date: '2026-11-25', store: 'Bern', format: 'retail', receiptId: 'r6', total: 110.0, hasDetail: true }
+  ],
+  items: [
+    { source: 'coop', date: '2026-10-01', store: 'Bern', format: 'retail', receiptId: 'r1', lineType: 'item', name: 'Bio Kaffee 500g', artId: '', qty: 1, unitPrice: 10.0, promoPrice: '', saved: '', total: 10.0, vat: '1', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-10-01', store: 'Bern', format: 'retail', receiptId: 'r1', lineType: 'item_discount', name: 'Rabatt Kaffee', artId: '', qty: '', unitPrice: '', promoPrice: '', saved: '', total: -2.0, vat: '', extra: '', appliesTo: 'Bio Kaffee 500g' },
+    { source: 'coop', date: '2026-10-01', store: 'Bern', format: 'retail', receiptId: 'r1', lineType: 'item', name: 'Vollmilch 1L', artId: '', qty: 2, unitPrice: 2.0, promoPrice: '', saved: '', total: 4.0, vat: '1', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-10-01', store: 'Bern', format: 'retail', receiptId: 'r1', lineType: 'item', name: 'Plastiksack', artId: '', qty: 1, unitPrice: 0.1, promoPrice: '', saved: '', total: 0.1, vat: '2', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-10-10', store: 'Bern', format: 'retail', receiptId: 'r2', lineType: 'item', name: 'Vollmilch 1L', artId: '', qty: 2, unitPrice: 2.0, promoPrice: '', saved: '', total: 4.0, vat: '1', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-10-10', store: 'Bern', format: 'retail', receiptId: 'r2', lineType: 'item', name: 'Butter', artId: '', qty: 1, unitPrice: 4.5, promoPrice: '', saved: '', total: 4.5, vat: '1', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-10-20', store: 'Zürich', format: 'city', receiptId: 'r3', lineType: 'item', name: 'Vollmilch 1L', artId: '', qty: 1, unitPrice: 2.0, promoPrice: '', saved: '', total: 2.0, vat: '1', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-10-20', store: 'Zürich', format: 'city', receiptId: 'r3', lineType: 'item', name: 'Wein Merlot', artId: '', qty: 1, unitPrice: 20.0, promoPrice: '', saved: '', total: 20.0, vat: '2', extra: '', appliesTo: '' },
+    { source: 'lidl', date: '2026-11-05', store: 'Zürich (Fil.Nr. 1)', format: '', receiptId: 'r4', lineType: 'item', name: 'Haferdrink Baris', artId: 'A99', qty: 4, unitPrice: 2.5, promoPrice: '', saved: '', total: 10.0, vat: 'B', extra: '', appliesTo: '' },
+    { source: 'lidl', date: '2026-11-05', store: 'Zürich (Fil.Nr. 1)', format: '', receiptId: 'r4', lineType: 'item', name: 'Käse Block', artId: 'A10', qty: 1, unitPrice: 8.0, promoPrice: '', saved: '', total: 8.0, vat: 'B', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-11-15', store: 'Bern', format: 'retail', receiptId: 'r5', lineType: 'item', name: 'Bio Kaffee 500g', artId: '', qty: 1, unitPrice: 12.0, promoPrice: '', saved: '', total: 12.0, vat: '1', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-11-15', store: 'Bern', format: 'retail', receiptId: 'r5', lineType: 'item', name: 'Vollmilch 1L', artId: '', qty: 1, unitPrice: 3.0, promoPrice: '', saved: '', total: 3.0, vat: '1', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-11-25', store: 'Bern', format: 'retail', receiptId: 'r6', lineType: 'item', name: 'Mixer Deluxe', artId: '', qty: 1, unitPrice: 95.0, promoPrice: '', saved: '', total: 95.0, vat: '2', extra: '', appliesTo: '' },
+    { source: 'coop', date: '2026-11-25', store: 'Bern', format: 'retail', receiptId: 'r6', lineType: 'item', name: 'Haferdrink Barista 1L', artId: '', qty: 6, unitPrice: 2.5, promoPrice: '', saved: '', total: 15.0, vat: '1', extra: '', appliesTo: '' }
+  ]
+};
+
+test('searchItems supports string, RegExp, array patterns, VAT/store/date filters, discount folding, and matchingReceipts', () => {
+  const coffee = searchItems(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, 'kaffee');
+  assert.equal(coffee.totals.spend, 20.0);
+  assert.equal(coffee.totals.units, 2);
+  assert.equal(coffee.totals.receipts, 2);
+  assert.equal(coffee.totals.promoSaved, 2.0);
+  assert.equal(coffee.products[0].minUnitPrice, 8.0);
+  assert.equal(coffee.products[0].maxUnitPrice, 12.0);
+  assert.equal(coffee.products[0].promoRate, 0.5);
+  assert.equal(coffee.byMonth.length, 2);
+  assert.equal(coffee.matchingReceipts.length, 2);
+  assert.equal(coffee.matchingReceipts[0].receiptId, 'r5');
+
+  const multi = searchItems(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, {
+    query: [/mixer/i, 'merlot'],
+    vat: '2'
+  });
+  assert.equal(multi.products.length, 2);
+  assert.equal(multi.totals.spend, 115.0);
+
+  const scoped = searchItems(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, {
+    query: 'vollmilch',
+    from: '2026-10-01',
+    to: '2026-10-15',
+    store: 'Bern'
+  });
+  assert.equal(scoped.totals.spend, 8.0);
+  assert.equal(scoped.totals.units, 4);
+});
+
+test('comparePeriods computes spend deltas, risers/fallers, new/dropped items, and personal basket inflation', () => {
+  const cmp = comparePeriods(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, { splitAt: '2026-11-01' });
+  assert.equal(cmp.periodA.from, '2026-10-01');
+  assert.equal(cmp.periodA.to, '2026-10-31');
+  assert.equal(cmp.periodA.spend, 44.5);
+  assert.equal(cmp.periodB.from, '2026-11-01');
+  assert.equal(cmp.periodB.to, '2026-11-25');
+  assert.equal(cmp.periodB.spend, 143.0);
+  assert.equal(cmp.delta.spend, 98.5);
+
+  assert.equal(cmp.topRisers[0].name, 'Bio Kaffee 500g');
+  assert.equal(cmp.topRisers[0].spendDelta, 4.0);
+  assert.equal(cmp.topFallers[0].name, 'Vollmilch 1L');
+  assert.equal(cmp.topFallers[0].spendDelta, -7.0);
+
+  assert.ok(cmp.newItems.some((i) => i.name === 'Mixer Deluxe'));
+  assert.ok(cmp.droppedItems.some((i) => i.name === 'Wein Merlot'));
+
+  assert.equal(cmp.inflation.matchedProducts, 2);
+  assert.equal(cmp.inflation.basketCostAtPriceA, 10.0);
+  assert.equal(cmp.inflation.basketCostAtPriceB, 15.0);
+  assert.equal(cmp.inflation.priceIndexPct, 50.0);
+  assert.equal(cmp.inflation.topPriceIncreases.length, 2);
+
+  const explicit = comparePeriods(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, {
+    periodA: ['2026-10-01', '2026-10-15'],
+    periodB: ['2026-11-01', '2026-11-30']
+  });
+  assert.equal(explicit.periodA.receipts, 2);
+  assert.equal(explicit.periodB.receipts, 3);
+});
+
+test('priceHistory tracks chronological prices, changePct, promoRate, and artId lookups', () => {
+  const ph = priceHistory(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, 'kaffee');
+  assert.equal(ph.products.length, 1);
+  const k = ph.products[0];
+  assert.equal(k.occurrences, 2);
+  assert.equal(k.firstPrice, 8.0);
+  assert.equal(k.lastPrice, 12.0);
+  assert.equal(k.changePct, 50.0);
+  assert.equal(k.promoRate, 0.5);
+  assert.deepEqual(
+    k.points.map((p) => p.unitPrice),
+    [8.0, 12.0]
+  );
+
+  const byArt = priceHistory(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, { artId: 'A99' });
+  assert.equal(byArt.products.length, 1);
+  assert.equal(byArt.products[0].points[0].unitPrice, 2.5);
+});
+
+test('cadence detects overdue/upcoming staples and excludes Plastiksack', () => {
+  const cad = cadence(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, {
+    minReceipts: 3,
+    asOf: '2026-11-30'
+  });
+  assert.equal(cad.asOf, '2026-11-30');
+  assert.equal(cad.regularCount, 1);
+  assert.ok(!cad.allRegular.some((p) => /Plastiksack/i.test(p.name)));
+  const milk = cad.allRegular[0];
+  assert.equal(milk.name, 'Vollmilch 1L');
+  assert.equal(milk.medianDays, 10);
+  assert.equal(milk.daysSinceLast, 15);
+  assert.equal(milk.overdueRatio, 1.5);
+  assert.equal(cad.overdue.length, 1);
+  assert.equal(cad.upcoming.length, 0);
+
+  const upcoming = cadence(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, {
+    minReceipts: 3,
+    asOf: '2026-11-23'
+  });
+  assert.equal(upcoming.overdue.length, 0);
+  assert.equal(upcoming.upcoming.length, 1);
+});
+
+test('queryReceipts filters by amount/item search, sorts, and bounds includeItems', () => {
+  const big = queryReceipts(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, {
+    minTotal: 20,
+    sortBy: 'total',
+    order: 'desc',
+    includeItems: true
+  });
+  assert.equal(big.matchedCount, 2);
+  assert.equal(big.totalSpend, 132.0);
+  assert.equal(big.receipts[0].receiptId, 'r6');
+  assert.equal(big.receipts[0].items.length, 2);
+
+  const mixerRc = queryReceipts(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, {
+    search: 'mixer'
+  });
+  assert.equal(mixerRc.matchedCount, 1);
+  assert.equal(mixerRc.receipts[0].receiptId, 'r6');
+  assert.equal(mixerRc.receipts[0].items, undefined);
+
+  const capped = queryReceipts(QUERY_FIXTURE.receipts, QUERY_FIXTURE.items, {
+    includeItems: true,
+    limit: 99
+  });
+  assert.ok(capped.receipts.length <= 10);
+});
+
+test('createRuntime supports one-round-trip queries, hasData/reuse caching, and rolling idle TTL cleanup', async () => {
+  let listCalls = 0;
+  let detailCalls = 0;
+  const rt = createRuntime({
+    name: 'coop',
+    defaultConcurrency: 2,
+    async fetchList() {
+      listCalls += 1;
+      return { receipts: QUERY_FIXTURE.receipts.filter((r) => r.source === 'coop') };
+    },
+    async fetchDetail(rc) {
+      detailCalls += 1;
+      return {
+        items: QUERY_FIXTURE.items.filter((i) => i.source === 'coop' && i.receiptId === rc.receiptId),
+        odd: []
+      };
+    }
+  });
+
+  const first = await rt.run({
+    from: '2026-10-01',
+    to: '2026-11-30',
+    idleTtlMs: 60,
+    aggregate: true,
+    search: { query: 'kaffee' },
+    compare: { splitAt: '2026-11-01' },
+    priceHistory: 'kaffee',
+    cadence: { minReceipts: 3, asOf: '2026-11-30' },
+    receipts: { minTotal: 50 }
+  });
+
+  assert.equal(first.state, 'done');
+  assert.equal(listCalls, 1);
+  assert.equal(detailCalls, 5);
+  assert.equal(first.summary.totals.receipts, 5);
+  assert.equal(first.search.totals.spend, 20.0);
+  assert.equal(first.comparison.inflation.priceIndexPct, 50.0);
+  assert.equal(first.priceHistory.products[0].changePct, 50.0);
+  assert.equal(first.cadence.overdue.length, 1);
+  assert.equal(first.receipts.matchedCount, 1);
+
+  assert.equal(rt.hasData({ from: '2026-10-05', to: '2026-11-20' }), true);
+  assert.equal(rt.hasData({ from: '2026-09-01', to: '2026-11-30' }), false);
+  assert.equal(rt.hasData({ from: '2026-10-01', to: '2026-11-30', store: 'Bern' }), true);
+
+  const cached = await rt.run({
+    from: '2026-10-01',
+    to: '2026-10-31',
+    reuse: true,
+    search: { query: 'kaffee' }
+  });
+  assert.equal(cached.cached, true);
+  assert.equal(cached.inPeriod, 3);
+  assert.equal(cached.search.totals.spend, 8.0);
+  assert.equal(listCalls, 1);
+  assert.equal(detailCalls, 5);
+
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(rt.hasData({ from: '2026-10-01', to: '2026-11-30' }), true);
+  rt.searchItems('vollmilch');
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(rt.hasData({ from: '2026-10-01', to: '2026-11-30' }), true);
+
+  await new Promise((r) => setTimeout(r, 85));
+  assert.equal(rt.hasData({ from: '2026-10-01', to: '2026-11-30' }), false);
+  assert.equal(rt.getStatus().receiptCount, 0);
+
+  await rt.run({ from: '2026-10-01', to: '2026-11-30', totalsOnly: true, idleTtlMs: 0 });
+  assert.equal(rt.hasData({ from: '2026-10-01', to: '2026-11-30', totalsOnly: true }), true);
+  assert.equal(rt.hasData({ from: '2026-10-01', to: '2026-11-30', totalsOnly: false }), false);
+  rt.cleanup();
 });

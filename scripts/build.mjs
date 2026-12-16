@@ -12,6 +12,7 @@ const CORE_FILES = [
   'lib/http.js',
   'lib/csv.js',
   'lib/aggregate.js',
+  'lib/query.js',
   'lib/runtime.js'
 ];
 

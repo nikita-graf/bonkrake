@@ -9,12 +9,11 @@
 
 ## Tab & sign-in flow
 
-1. Open `https://account.migros.ch/purchases/receipts` in its own tab (`preview_start`).
-2. Run `scripts/dist/migros.js` and `await window.__bonkrake.run(...)` directly.
+1. Open `https://account.migros.ch/purchases/receipts` in its own browser tab.
+2. Run `scripts/dist/migros.js` (only if `window.__bonkrake` is not yet defined) and `await window.__bonkrake.run(...)` directly.
 3. Only if it returns `{ state: 'needs_login' }` (or manual check `fetch('/ma/api/user/receipt?dateFrom=2026-01-01&dateTo=2026-01-02').then(r=>r.status)` != 200):
    - Go to `https://login.migros.ch` (or click "Anmelden").
-   - At the email step, call `browser_form_request` with `first_step: true`, then `browser_form_status`.
-   - Let the user finish passkey, password, or SMS in the Browser pane themselves (never type passwords or codes).
+   - Ask the user to complete sign-in (email, passkey, password, or SMS) directly in the browser pane (never type passwords or verification codes).
    - Re-check sign-in before re-running.
 
 ## API & receipt format

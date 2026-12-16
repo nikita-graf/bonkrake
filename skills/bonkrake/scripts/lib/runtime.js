@@ -1,17 +1,35 @@
 import { ISO_DATE_RE, round2 } from './schema.js';
 import { fetchSameOrigin, runWorkerPool } from './http.js';
 import { downloadCsv } from './csv.js';
-import { aggregate } from './aggregate.js';
+import { normalizeFilterKey, filterReceiptsAndItems, aggregate } from './aggregate.js';
+import { searchItems, comparePeriods, priceHistory, cadence, queryReceipts } from './query.js';
 
 export const DEFAULT_TIMEOUT_MS = 35000;
 export const DEFAULT_CONCURRENCY = 6;
 export const DEFAULT_RECONCILE_TOLERANCE = 0.06;
+export const DEFAULT_IDLE_TTL_MS = 20 * 60 * 1000;
 
 function waitWithTimeout(promise, timeoutMs) {
   return Promise.race([
     promise,
     new Promise((resolve) => setTimeout(resolve, timeoutMs))
   ]);
+}
+
+function mergeQueryScope(baseOpts, subOpts) {
+  const baseScope = {};
+  if (baseOpts?.from) baseScope.from = baseOpts.from;
+  if (baseOpts?.to) baseScope.to = baseOpts.to;
+  if (baseOpts?.store) baseScope.store = baseOpts.store;
+  if (baseOpts?.formats) baseScope.formats = baseOpts.formats;
+
+  if (typeof subOpts === 'string' || subOpts instanceof RegExp || Array.isArray(subOpts)) {
+    return { ...baseScope, query: subOpts };
+  }
+  if (subOpts && typeof subOpts === 'object') {
+    return { ...baseScope, ...subOpts };
+  }
+  return baseScope;
 }
 
 /**
@@ -23,6 +41,9 @@ export function createRuntime(adapter) {
     source: adapter.name,
     job: null,
     jobP: null,
+    range: null,
+    idleTimer: null,
+    idleTtlMs: DEFAULT_IDLE_TTL_MS,
     receipts: [],
     items: [],
     noDetail: [],
@@ -42,7 +63,26 @@ export function createRuntime(adapter) {
     }
   }
 
+  function clearIdleTimer() {
+    if (state.idleTimer) {
+      clearTimeout(state.idleTimer);
+      state.idleTimer = null;
+    }
+  }
+
+  function touchIdleTimer(ttlMs = state.idleTtlMs) {
+    clearIdleTimer();
+    const effective = Number.isFinite(Number(ttlMs)) ? Number(ttlMs) : state.idleTtlMs;
+    if (effective > 0 && state.job?.state === 'done') {
+      state.idleTimer = setTimeout(() => {
+        cleanup();
+      }, effective);
+      state.idleTimer.unref?.();
+    }
+  }
+
   function resetState() {
+    state.range = null;
     state.items = [];
     state.noDetail = [];
     state.mismatches = [];
@@ -51,6 +91,7 @@ export function createRuntime(adapter) {
   }
 
   function cleanup() {
+    clearIdleTimer();
     runToken += 1;
     state.job = null;
     state.jobP = null;
@@ -61,23 +102,60 @@ export function createRuntime(adapter) {
     }
   }
 
+  function hasData(opts = {}) {
+    if (state.job?.state !== 'done' || !state.range) return false;
+    const o = opts && typeof opts === 'object' ? opts : {};
+    if (o.from && state.range.from && o.from < state.range.from) return false;
+    if (o.to && state.range.to && o.to > state.range.to) return false;
+    if (!o.totalsOnly && state.range.totalsOnly) return false;
+    if (state.range.storeKey && normalizeFilterKey(o.store) !== state.range.storeKey) return false;
+    if (state.range.formatsKey && normalizeFilterKey(o.formats) !== state.range.formatsKey) return false;
+    return true;
+  }
+
   function getStatus() {
     return {
       source: state.source,
       job: state.job ? { ...state.job } : null,
       receiptCount: state.receipts.length,
-      itemCount: state.items.length
+      itemCount: state.items.length,
+      loadedRange: state.range
+        ? {
+            from: state.range.from,
+            to: state.range.to,
+            totalsOnly: state.range.totalsOnly,
+            filtered: Boolean(state.range.storeKey || state.range.formatsKey)
+          }
+        : null
     };
   }
 
-  function finishPayload(extra, opts) {
+  function finishPayload(extra, opts = {}) {
     const out = { ...state.job, ...extra };
     if (state.job?.state === 'done') {
       if (opts.aggregate) {
-        out.summary = aggregate(state.receipts, state.items, opts);
+        const aggOpts = typeof opts.aggregate === 'object' ? mergeQueryScope(opts, opts.aggregate) : opts;
+        out.summary = aggregate(state.receipts, state.items, aggOpts);
+      }
+      if (opts.search) {
+        out.search = searchItems(state.receipts, state.items, mergeQueryScope(opts, opts.search));
+      }
+      if (opts.compare) {
+        out.comparison = comparePeriods(state.receipts, state.items, mergeQueryScope(opts, opts.compare));
+      }
+      if (opts.priceHistory) {
+        out.priceHistory = priceHistory(state.receipts, state.items, mergeQueryScope(opts, opts.priceHistory));
+      }
+      if (opts.cadence) {
+        out.cadence = cadence(state.receipts, state.items, mergeQueryScope(opts, opts.cadence));
+      }
+      if (opts.receipts) {
+        out.receipts = queryReceipts(state.receipts, state.items, mergeQueryScope(opts, opts.receipts));
       }
       if (opts.cleanup) {
         cleanup();
+      } else {
+        touchIdleTimer(opts.idleTtlMs ?? state.idleTtlMs);
       }
     }
     return out;
@@ -125,8 +203,26 @@ export function createRuntime(adapter) {
       throw new Error('from and to must be YYYY-MM-DD');
     }
 
+    if (opts.idleTtlMs !== undefined && Number.isFinite(Number(opts.idleTtlMs)) && Number(opts.idleTtlMs) >= 0) {
+      state.idleTtlMs = Number(opts.idleTtlMs);
+    }
+
+    if (opts.reuse && hasData(opts)) {
+      const inPeriod = filterReceiptsAndItems(state.receipts, [], opts).receipts.length;
+      return finishPayload({ cached: true, inPeriod }, opts);
+    }
+
+    clearIdleTimer();
     const token = ++runToken;
     resetState();
+
+    const rangeMeta = {
+      from,
+      to,
+      storeKey: normalizeFilterKey(opts.store),
+      formatsKey: normalizeFilterKey(opts.formats),
+      totalsOnly: Boolean(totalsOnly)
+    };
 
     const listRes = await adapter.fetchList({ ...opts, from, to }, helpers);
     if (token !== runToken) return { state: 'cancelled' };
@@ -139,6 +235,7 @@ export function createRuntime(adapter) {
     state.receipts = receipts;
 
     if (totalsOnly) {
+      state.range = rangeMeta;
       state.job = { state: 'done', done: receipts.length, total: receipts.length, totalsOnly: true };
       return finishPayload({ inPeriod: receipts.length, ...(listRes.meta || {}) }, opts);
     }
@@ -163,6 +260,7 @@ export function createRuntime(adapter) {
           state.job.mismatches = state.mismatches;
           state.job.odd = state.odd;
           state.job.noDetail = state.noDetail;
+          state.range = rangeMeta;
           state.job.state = 'done';
         }
       } catch (err) {
@@ -188,9 +286,36 @@ export function createRuntime(adapter) {
   return {
     run,
     poll,
-    aggregate: (opts) => aggregate(state.receipts, state.items, opts),
+    hasData,
+    aggregate: (opts) => {
+      touchIdleTimer(state.idleTtlMs);
+      return aggregate(state.receipts, state.items, opts);
+    },
+    searchItems: (opts) => {
+      touchIdleTimer(state.idleTtlMs);
+      return searchItems(state.receipts, state.items, opts);
+    },
+    comparePeriods: (opts) => {
+      touchIdleTimer(state.idleTtlMs);
+      return comparePeriods(state.receipts, state.items, opts);
+    },
+    priceHistory: (opts) => {
+      touchIdleTimer(state.idleTtlMs);
+      return priceHistory(state.receipts, state.items, opts);
+    },
+    cadence: (opts) => {
+      touchIdleTimer(state.idleTtlMs);
+      return cadence(state.receipts, state.items, opts);
+    },
+    receipts: (opts) => {
+      touchIdleTimer(state.idleTtlMs);
+      return queryReceipts(state.receipts, state.items, opts);
+    },
     getStatus,
-    downloadCsv: (filename) => downloadCsv(state.items, filename),
+    downloadCsv: (filename) => {
+      touchIdleTimer(state.idleTtlMs);
+      return downloadCsv(state.items, filename);
+    },
     cleanup
   };
 }
