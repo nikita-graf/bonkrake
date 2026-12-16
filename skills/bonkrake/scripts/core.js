@@ -32,12 +32,24 @@ export {
 export {
   DEFAULT_TOP_N,
   PLASTIKSACK_RE,
+  matchesPattern,
+  normalizeFilterKey,
+  filterReceiptsAndItems,
   aggregate
 } from './lib/aggregate.js';
+
+export {
+  searchItems,
+  comparePeriods,
+  priceHistory,
+  cadence,
+  queryReceipts
+} from './lib/query.js';
 
 export {
   DEFAULT_TIMEOUT_MS,
   DEFAULT_CONCURRENCY,
   DEFAULT_RECONCILE_TOLERANCE,
+  DEFAULT_IDLE_TTL_MS,
   createRuntime
 } from './lib/runtime.js';

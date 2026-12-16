@@ -8,10 +8,10 @@
 
 ## Tab & sign-in flow
 
-1. Open `https://www.lidl.ch/mre/purchase-history?client_id=SwitzerlandRetailClient&country_code=ch&language=de-CH&page=1` in its own tab (`preview_start`).
-2. Run `scripts/dist/lidl.js` and `await window.__bonkrake.run(...)` directly.
+1. Open `https://www.lidl.ch/mre/purchase-history?client_id=SwitzerlandRetailClient&country_code=ch&language=de-CH&page=1` in its own browser tab.
+2. Run `scripts/dist/lidl.js` (only if `window.__bonkrake` is not yet defined) and `await window.__bonkrake.run(...)` directly.
 3. Only if it returns `{ state: 'needs_login' }` (or manual check `fetch('/mre/api/v1/tickets?country=CH&page=1').then(r=>r.status)` != 200 or page lacks "Meine Kassenbons"):
-   - Follow the Lidl Plus login redirect; use `browser_form_request` (`first_step: true` on an email-only step), and let the user finish any code or passkey step in the pane themselves.
+   - Follow the Lidl Plus login redirect and ask the user to finish sign-in (email, code, or passkey) directly in the browser pane (never type passwords or verification codes).
    - Re-check afterwards.
 
 ## API & HTML receipt format

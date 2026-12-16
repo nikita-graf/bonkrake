@@ -2,14 +2,14 @@
 
 # Bonkrake
 
-Analyze your Swiss grocery spending across **Migros**, **Coop (Supercard)**, and **Lidl (Lidl Plus)** directly in Claude.
+Analyze your Swiss grocery spending across **Migros**, **Coop (Supercard)**, and **Lidl (Lidl Plus)** using bounded in-page queries in your signed-in browser.
 
 ## How it works
 
-Ask Claude questions like *"What did I spend at Migros last month?"* or *"Top products at Coop and Lidl this year"*. Bonkrake opens your retailer receipt pages (`account.migros.ch`, `www.supercard.ch`, `www.lidl.ch`) in Claude's built-in browser using your active sign-in, fetches and aggregates receipts in-page, and reports spending, trends, savings, and top products in CHF.
+Ask questions like *"What did I spend at Migros last month?"*, *"Compare my grocery prices in H1 vs H2 — what got more expensive?"*, *"How much have I spent on coffee and how often do I buy it?"*, or *"Find my Jumbo warranty receipt"*. Bonkrake opens your retailer receipt pages (`account.migros.ch`, `www.supercard.ch`, `www.lidl.ch`) using your active sign-in, fetches receipts in-page, and runs bounded queries (spending trends, top products, item/warranty search, period comparisons, personal grocery inflation, price history, and restock cadence) in CHF.
 
-- **Private & read-only:** Runs inside your signed-in browser tabs via same-origin `GET` requests—no external servers, no passwords handled, and no raw CSVs exported unless you ask. See [SECURITY.md](SECURITY.md).
-- **Requirements:** Claude with built-in browser tools enabled and your own active sign-in(s) to Migros, Coop Supercard, and/or Lidl Plus.
+- **Private & read-only:** Runs inside your signed-in browser tabs via same-origin `GET` requests—no external servers, no passwords handled, a 20-minute rolling idle auto-cleanup TTL, and no raw CSVs exported unless you ask. See [SECURITY.md](SECURITY.md).
+- **Requirements:** An AI agent environment with browser tab control and in-page JS execution (Claude Code/Desktop, Antigravity, or Gemini CLI with Chrome DevTools / Playwright MCP) and your own active sign-in(s) to Migros, Coop Supercard, and/or Lidl Plus.
 
 ## Install
 

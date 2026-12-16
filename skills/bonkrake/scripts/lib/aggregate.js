@@ -3,6 +3,85 @@ import { LINE_TYPES, round2 } from './schema.js';
 export const DEFAULT_TOP_N = 30;
 export const PLASTIKSACK_RE = /^(oecoplan\s+)?plastiksack\b/i;
 
+export function clampInt(val, def, min, max) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return def;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+/**
+ * Match text against a substring, RegExp, or array of patterns.
+ * @param {unknown} text
+ * @param {string|RegExp|Array<string|RegExp>|null|undefined} pattern
+ * @returns {boolean}
+ */
+export function matchesPattern(text, pattern) {
+  if (pattern == null || pattern === '') return true;
+  if (Array.isArray(pattern)) {
+    return pattern.length === 0 || pattern.some((p) => matchesPattern(text, p));
+  }
+  const s = String(text || '');
+  if (pattern instanceof RegExp) {
+    const stateful = pattern.global || pattern.sticky;
+    if (stateful) pattern.lastIndex = 0;
+    const ok = pattern.test(s);
+    if (stateful) pattern.lastIndex = 0;
+    return ok;
+  }
+  return s.toLowerCase().includes(String(pattern).toLowerCase());
+}
+
+/**
+ * Canonical string key for store/formats filter equality checks.
+ * @param {unknown} val
+ * @returns {string}
+ */
+export function normalizeFilterKey(val) {
+  if (val == null || val === '') return '';
+  if (val instanceof RegExp) return `re:${val.source}/${val.flags}`;
+  if (Array.isArray(val)) {
+    return val.length ? `arr:${[...val].map(String).sort().join(',')}` : '';
+  }
+  return `str:${String(val).toLowerCase()}`;
+}
+
+/**
+ * Filter receipts and line items by optional date range, store, formats, and VAT code.
+ * @param {Array<Object>} [receipts]
+ * @param {Array<Object>} [items]
+ * @param {{from?: string, to?: string, store?: string|RegExp|Array, formats?: string[], vat?: string|string[]}} [opts]
+ * @returns {{receipts: Array<Object>, items: Array<Object>}}
+ */
+export function filterReceiptsAndItems(receipts = [], items = [], opts = {}) {
+  const { from, to, store, formats, vat } = opts || {};
+  const hasFormats = Array.isArray(formats) && formats.length > 0;
+  const hasVat = Array.isArray(vat) ? vat.length > 0 : Boolean(vat);
+  if (!from && !to && !store && !hasFormats && !hasVat) {
+    return { receipts, items };
+  }
+
+  const matchScope = (row) => {
+    const d = String(row.date || '').slice(0, 10);
+    if (from && d < from) return false;
+    if (to && d > to) return false;
+    if (store && !matchesPattern(row.store, store)) return false;
+    if (hasFormats && !formats.includes(row.format)) return false;
+    return true;
+  };
+
+  const matchVat = (v) => {
+    if (!hasVat) return true;
+    const s = String(v || '');
+    if (Array.isArray(vat)) return vat.some((x) => String(x).toLowerCase() === s.toLowerCase());
+    return s.toLowerCase() === String(vat).toLowerCase();
+  };
+
+  return {
+    receipts: receipts.filter(matchScope),
+    items: items.filter((it) => matchScope(it) && (!hasVat || matchVat(it.vat)))
+  };
+}
+
 function addToBucket(map, key, amount) {
   const current = map.get(key) || { key, receipts: 0, spend: 0 };
   current.receipts += 1;
@@ -46,7 +125,7 @@ function aggregateReceiptTotals(receipts) {
   };
 }
 
-function computeItemPromoSavings(item, lineTotal) {
+export function computeItemPromoSavings(item, lineTotal) {
   if (item.source === 'migros') {
     const saved = Number(item.saved);
     return Number.isFinite(saved) && saved > 0 ? saved : 0;
@@ -65,7 +144,7 @@ function computeItemPromoSavings(item, lineTotal) {
   return 0;
 }
 
-function computeUnitDelta(item, lineTotal) {
+export function computeUnitDelta(item, lineTotal) {
   const qty = Number(item.qty);
   if (Number.isFinite(qty) && qty !== 0) {
     if (Number.isInteger(qty)) return qty;
@@ -78,15 +157,18 @@ function computeUnitDelta(item, lineTotal) {
  * Aggregate receipts (and optional line items) into spending summaries and product rankings.
  * @param {Array<Object>} [receipts]
  * @param {Array<Object>} [items]
- * @param {{topN?: number}} [opts]
+ * @param {{topN?: number, from?: string, to?: string, store?: string|RegExp|Array, formats?: string[], vat?: string|string[]}} [opts]
  * @returns {Object}
  */
 export function aggregate(receipts = [], items = [], opts = {}) {
-  const topN = opts.topN || DEFAULT_TOP_N;
-  const totals = aggregateReceiptTotals(receipts);
+  const scoped = filterReceiptsAndItems(receipts, items, opts);
+  const scopedReceipts = scoped.receipts;
+  const scopedItems = scoped.items;
+  const topN = clampInt(opts?.topN, DEFAULT_TOP_N, 1, 200);
+  const totals = aggregateReceiptTotals(scopedReceipts);
   const receiptDeductions = { bon: 0, receipt_discount: 0, rounding: 0 };
 
-  if (!items.length) {
+  if (!scopedItems.length) {
     return {
       totals,
       promoSavings: 0,
@@ -102,7 +184,7 @@ export function aggregate(receipts = [], items = [], opts = {}) {
   const lastItemByReceipt = new Map();
   const lastMatchingItem = new Map();
 
-  for (const item of items) {
+  for (const item of scopedItems) {
     const lineType = item.lineType || LINE_TYPES.ITEM;
     const lineTotal = Number(item.total) || 0;
 
