@@ -1,6 +1,6 @@
 {
   "name": "bonkrake",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Fetch Migros (migros.ch), Coop group (Supercard) and Lidl (Lidl Plus) receipts with line items for the asked period and stores via the built-in browser, then analyze spending and top products. Use for Migros, Coop or Lidl receipts, purchases, groceries or top products.",
   "license": "MIT",
   "icon": ".claude-plugin/icon.png",
