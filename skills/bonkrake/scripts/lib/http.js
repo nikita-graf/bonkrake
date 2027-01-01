@@ -36,7 +36,7 @@ function retryDelay(waits, attempt) {
 /**
  * Same-origin read-only fetch helper with HTTP 429/transient retry and optional login detection.
  * @param {string} url
- * @param {Object} [opts] `retryMs` and `retryMs429` take a fixed wait or a list of waits per attempt
+ * @param {Object} [opts] `retryMs` and `retryMs429` take a fixed wait or a list of waits per attempt; `cache` is passed to fetch when given
  * @returns {Promise<{needsLogin?: boolean, data?: any}>}
  */
 export async function fetchSameOrigin(url, opts = {}) {
@@ -51,6 +51,7 @@ export async function fetchSameOrigin(url, opts = {}) {
     maxRetries429 = DEFAULT_MAX_RETRIES_429,
     retryMs = DEFAULT_RETRY_MS,
     retryMs429 = DEFAULT_RETRY_MS_429,
+    cache,
     fetchImpl = globalThis.fetch
   } = opts;
 
@@ -59,7 +60,8 @@ export async function fetchSameOrigin(url, opts = {}) {
       const res = await fetchImpl(target, {
         method: 'GET',
         credentials: 'same-origin',
-        redirect: 'manual'
+        redirect: 'manual',
+        ...(cache && { cache })
       });
       if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
         if (allowNeedsLogin) return { needsLogin: true };

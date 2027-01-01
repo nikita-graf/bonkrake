@@ -19,6 +19,10 @@ const COOP_RECEIPT_RETRY = {
   retryMs: [1500, 3000, 4500],
   retryMs429: [4000, 8000, 12000]
 };
+// Coop sometimes answers 200 with a blank PDF. Download it again after these waits, but stop doing so
+// for the rest of the run once this many receipts in a row stayed unreadable.
+const COOP_UNREADABLE_RETRY_MS = [1500, 3000];
+const COOP_UNREADABLE_LIMIT = 5;
 const COOP_COLUMN_BOUNDS = [
   { maxX: 240, column: 'name' },
   { maxX: 290, column: 'qty' },
@@ -28,6 +32,13 @@ const COOP_COLUMN_BOUNDS = [
 ];
 
 const coopEncBarcodes = new Map();
+
+// Each run gets its own object, so a cancelled or replaced run cannot change the current run's count.
+let coopOutage = createCoopOutage();
+
+function createCoopOutage() {
+  return { unreadableInRow: 0, skipRetries: false };
+}
 
 function coopColumnForX(x) {
   for (const bound of COOP_COLUMN_BOUNDS) {
@@ -152,10 +163,12 @@ export const coopAdapter = {
   reconcileTolerance: 0.06,
   cleanup() {
     coopEncBarcodes.clear();
+    coopOutage = createCoopOutage();
   },
 
   async fetchList(opts, { fetchSameOrigin }) {
     coopEncBarcodes.clear();
+    coopOutage = createCoopOutage();
     const formats = Array.isArray(opts.formats) && opts.formats.length ? opts.formats : null;
     const { needsLogin, purchases, pagesFetchedTo } = await fetchCoopPurchaseList(opts.from, fetchSameOrigin);
     if (needsLogin) return { needsLogin: true };
@@ -200,10 +213,32 @@ export const coopAdapter = {
     if (!encBarcode) return { noDetail: true, reason: 'no receipt' };
 
     const url = '/bin/coop/kbk/kassenzettelpoc?bc=' + encodeURIComponent(encBarcode) + '&pdfType=receipt';
-    const { data } = await fetchSameOrigin(url, { responseType: 'arrayBuffer', ...COOP_RECEIPT_RETRY });
-    const runs = await extractPdfRuns(data);
-    const parsed = parseCoopPdfRuns(runs);
-    if (!parsed.ok) throw new Error('no header');
-    return { items: mapCoopParsedItems(parsed, receipt), odd: [] };
+    const outage = coopOutage;
+
+    for (let attempt = 0; ; attempt++) {
+      const { data } = await fetchSameOrigin(url, {
+        responseType: 'arrayBuffer',
+        ...COOP_RECEIPT_RETRY,
+        // The browser caches receipts, so a repeat must bypass the cache to replace a blank one.
+        ...(attempt > 0 && { cache: 'reload' })
+      });
+      const parsed = parseCoopPdfRuns(await extractPdfRuns(data));
+      if (parsed.ok) {
+        outage.unreadableInRow = 0;
+        return { items: mapCoopParsedItems(parsed, receipt), odd: [] };
+      }
+
+      // Checked again after the wait: the limit may be reached, or the run replaced, in the meantime.
+      const mayRetry = () =>
+        attempt < COOP_UNREADABLE_RETRY_MS.length && !outage.skipRetries && outage === coopOutage;
+      if (mayRetry()) {
+        await new Promise((resolve) => setTimeout(resolve, COOP_UNREADABLE_RETRY_MS[attempt]));
+      }
+      if (!mayRetry()) break;
+    }
+
+    outage.unreadableInRow += 1;
+    if (outage.unreadableInRow >= COOP_UNREADABLE_LIMIT) outage.skipRetries = true;
+    throw new Error('unreadable receipt (no header)');
   }
 };
