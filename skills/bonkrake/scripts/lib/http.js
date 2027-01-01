@@ -24,9 +24,19 @@ function createStatusError(status) {
 }
 
 /**
+ * Pick the wait before the next retry. A list gives one wait per attempt; its last entry repeats.
+ * @param {number|number[]} waits
+ * @param {number} attempt zero-based index of the attempt that just failed
+ * @returns {number}
+ */
+function retryDelay(waits, attempt) {
+  return Array.isArray(waits) ? waits[Math.min(attempt, waits.length - 1)] : waits;
+}
+
+/**
  * Same-origin read-only fetch helper with HTTP 429/transient retry and optional login detection.
  * @param {string} url
- * @param {Object} [opts]
+ * @param {Object} [opts] `retryMs` and `retryMs429` take a fixed wait or a list of waits per attempt
  * @returns {Promise<{needsLogin?: boolean, data?: any}>}
  */
 export async function fetchSameOrigin(url, opts = {}) {
@@ -68,7 +78,7 @@ export async function fetchSameOrigin(url, opts = {}) {
       const is429 = err?.status === 429;
       const limit = is429 ? maxRetries429 : maxRetries;
       if (attempt >= limit) throw err;
-      await new Promise((resolve) => setTimeout(resolve, is429 ? retryMs429 : retryMs));
+      await new Promise((resolve) => setTimeout(resolve, retryDelay(is429 ? retryMs429 : retryMs, attempt)));
     }
   }
 }

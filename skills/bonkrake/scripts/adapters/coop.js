@@ -10,6 +10,15 @@ const COOP_PAGE_GROWTH_FACTOR = 1.7;
 const COOP_PAGE_ROW_STRIDE = 10000;
 const COOP_TOTAL_LABEL_MAX_X = 70;
 const COOP_TOTAL_AMOUNT_RE = /^-?\d+\.\d\d-?$/;
+// A full-year fetch lost about a third of its receipts at 6 parallel requests and few retries;
+// 3 parallel requests with these waits missed only 2, both online orders without a receipt. Rate limiting is suspected, not confirmed.
+const COOP_CONCURRENCY = 3;
+const COOP_RECEIPT_RETRY = {
+  maxRetries: 3,
+  maxRetries429: 3,
+  retryMs: [1500, 3000, 4500],
+  retryMs429: [4000, 8000, 12000]
+};
 const COOP_COLUMN_BOUNDS = [
   { maxX: 240, column: 'name' },
   { maxX: 290, column: 'qty' },
@@ -139,7 +148,7 @@ async function fetchCoopPurchaseList(from, fetchSameOrigin) {
 export const coopAdapter = {
   name: 'coop',
   allowedHosts: ['www.supercard.ch', 'www.coop.ch'],
-  defaultConcurrency: 6,
+  defaultConcurrency: COOP_CONCURRENCY,
   reconcileTolerance: 0.06,
   cleanup() {
     coopEncBarcodes.clear();
@@ -191,7 +200,7 @@ export const coopAdapter = {
     if (!encBarcode) return { noDetail: true, reason: 'no receipt' };
 
     const url = '/bin/coop/kbk/kassenzettelpoc?bc=' + encodeURIComponent(encBarcode) + '&pdfType=receipt';
-    const { data } = await fetchSameOrigin(url, { responseType: 'arrayBuffer' });
+    const { data } = await fetchSameOrigin(url, { responseType: 'arrayBuffer', ...COOP_RECEIPT_RETRY });
     const runs = await extractPdfRuns(data);
     const parsed = parseCoopPdfRuns(runs);
     if (!parsed.ok) throw new Error('no header');

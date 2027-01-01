@@ -11,5 +11,8 @@
     "pack": "node scripts/build.mjs && node scripts/pack.mjs",
     "test": "node --test tests/*.test.mjs",
     "check": "npm run build:check && npm test"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }
