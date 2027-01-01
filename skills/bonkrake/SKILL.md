@@ -55,8 +55,9 @@ For each needed tab (paths below are relative to this skill directory):
    ```
 3. **Follow-up turns:** On the same open tab, if `window.__bonkrake?.hasData({ from, to })` is `true`, call query methods directly (`window.__bonkrake.searchItems(...)`, `comparePeriods(...)`, `priceHistory(...)`, `cadence(...)`, `receipts(...)`, `aggregate(...)`) or `run({ ..., reuse: true })`. If the tab reloaded or `hasData` is `false`, re-inject if needed and re-run `run(...)`.
 4. **If `{ state: 'needs_login' }`:** read `references/<chain>.md` for that chain's sign-in flow, guide the user to sign in directly in the browser pane, then re-run `window.__bonkrake.run(...)`.
-5. **If `{ state: 'running' }`:** poll with `await window.__bonkrake.poll({ aggregate: true });` (plus any requested query options) until `state === 'done'`.
+5. **If `{ state: 'running' }`:** poll with `await window.__bonkrake.poll({ aggregate: true });` (plus any requested query options) until `state === 'done'`. Long Coop ranges often need several polls, because Coop receipts load 3 at a time with retry waits of up to 12 s. Don't call `run(...)` again while a job is running: that restarts it.
 6. **If `mismatches` or `odd` is non-empty:** read `references/<chain>.md` for PII-safe mismatch debugging. Never hide mismatches.
+7. **If `failed` is non-empty:** these receipts (`[date, store, total, reason]`) have line items that could not be fetched or read, so item-level results are incomplete. Online-shop orders (e.g. `E-Shop Jumbo …`) may land here because they have no receipt. If others failed, re-run once with `reuse: false`. Always tell the user how many receipts are still missing, their total in CHF, and the reasons. `noDetail` is different: those receipts have no line items to fetch.
 
 ## 3. Pick the right in-page query & deliver
 
@@ -70,7 +71,7 @@ Match the user's question to the built-in privacy-preserving query methods (avoi
 
 Presentation & export rules:
 - **Merge name variants before presenting top products:** scan the returned products across variants (spacing/compound words like "Vollkorn Toast" / "Vollkorntoast", brand/bio prefixes, own-brand vs budget lines), report merged and separate figures, and state what was merged (merge across chains by product type only).
-- **Reply format:** headline first, short table, two or three actionable insights. State the period, chains/formats covered, any `noDetail` receipts (fuel, online orders), and retention limits. Amounts are CHF.
+- **Reply format:** headline first, short table, two or three actionable insights. State the period, chains/formats covered, any `noDetail` receipts (fuel, online orders), any `failed` receipts (missing line items, with the reason), and retention limits. Amounts are CHF.
 - **CSV export only on explicit request:**
   - Never dump raw rows into the model or write a workspace CSV by default.
   - If the user asks to download data, state the filename, source origin (`migros.ch` / `supercard.ch` / `lidl.ch`), and approximate row count/size first; after explicit yes, call `window.__bonkrake.downloadCsv('receipts.csv')` (which formula-escapes every text column, clicks `<a download>`, and revokes the `Blob` URL). Only write to the workspace if explicitly asked (and warn if inside a Git repo).

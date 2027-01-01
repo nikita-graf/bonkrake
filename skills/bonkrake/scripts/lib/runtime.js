@@ -8,12 +8,20 @@ export const DEFAULT_TIMEOUT_MS = 35000;
 export const DEFAULT_CONCURRENCY = 6;
 export const DEFAULT_RECONCILE_TOLERANCE = 0.06;
 export const DEFAULT_IDLE_TTL_MS = 20 * 60 * 1000;
+const FAILURE_REASON_MAX_LENGTH = 200;
 
 function waitWithTimeout(promise, timeoutMs) {
   return Promise.race([
     promise,
     new Promise((resolve) => setTimeout(resolve, timeoutMs))
   ]);
+}
+
+/**
+ * Describe a failed fetch for output. Error text can quote the request URL, which may carry a token.
+ */
+function failureReason(err) {
+  return String(err).replace(/\S*\?\S*/g, '[url]').slice(0, FAILURE_REASON_MAX_LENGTH);
 }
 
 function mergeQueryScope(baseOpts, subOpts) {
@@ -47,6 +55,7 @@ export function createRuntime(adapter) {
     receipts: [],
     items: [],
     noDetail: [],
+    failed: [],
     mismatches: [],
     odd: []
   };
@@ -85,6 +94,7 @@ export function createRuntime(adapter) {
     state.range = null;
     state.items = [];
     state.noDetail = [];
+    state.failed = [];
     state.mismatches = [];
     state.odd = [];
     state.receipts = [];
@@ -185,7 +195,7 @@ export function createRuntime(adapter) {
       }
     } catch (err) {
       if (token !== runToken) return;
-      state.noDetail.push([rc.date, rc.store, rc.total, String(err)]);
+      state.failed.push([rc.date, rc.store, rc.total, failureReason(err)]);
     }
   }
 
@@ -260,6 +270,7 @@ export function createRuntime(adapter) {
           state.job.mismatches = state.mismatches;
           state.job.odd = state.odd;
           state.job.noDetail = state.noDetail;
+          state.job.failed = state.failed;
           state.range = rangeMeta;
           state.job.state = 'done';
         }
@@ -268,7 +279,8 @@ export function createRuntime(adapter) {
           state.job.state = 'error ' + String(err);
         }
       } finally {
-        adapter.cleanup?.();
+        // A superseded job must not wipe the adapter state of the run that replaced it.
+        if (token === runToken) adapter.cleanup?.();
       }
     })();
 
