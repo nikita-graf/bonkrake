@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 import { createRuntime, fetchSameOrigin } from '../skills/bonkrake/scripts/core.js';
@@ -14,6 +15,18 @@ import { buildTestPdf, createBrowserContext, jsonRes } from './helpers.mjs';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(rootDir, 'skills', 'bonkrake', 'scripts', 'dist');
 const RANGE = { from: '2026-12-01', to: '2026-12-31' };
+
+// The real DecompressionStream inflates on a background thread, so on a slow machine the fake clock
+// could run past the 35s timeout before a PDF is unpacked. Inflating synchronously avoids that race.
+globalThis.DecompressionStream = class extends TransformStream {
+  constructor() {
+    super({
+      transform(chunk, controller) {
+        controller.enqueue(new Uint8Array(zlib.inflateSync(chunk)));
+      }
+    });
+  }
+};
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
