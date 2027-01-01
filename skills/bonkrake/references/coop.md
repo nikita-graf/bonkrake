@@ -28,6 +28,7 @@ Coop store names are place names only — **filter Coop by `formats` (`formatId`
 - **List:** `GET /bin/coop/supercard/digitalReceipt/getPurchases.json?currentPage=N` (newest first; page `N` returns pages `0..N`). `date` is local time despite `+0000`; `total.amount` is in Rappen.
 - **Receipt:** `GET /bin/coop/kbk/kassenzettelpoc?bc={encodeURIComponent(encBarcode)}&pdfType=receipt` (~40 KB Flate PDF). `encBarcode` is kept in a private in-memory `Map` during the run and never exposed on `window.__bonkrake`.
 - **Fetch pacing:** receipts load 3 at a time, with up to 3 retries after 4/8/12 s (HTTP 429) or 1.5/3/4.5 s (other errors). More parallel requests lost many receipts on a full-year fetch. Receipts that still fail are listed in `failed` with the reason.
+- **Blank receipts:** Coop sometimes answers HTTP 200 with a PDF that has no `Artikel` header. Such a receipt is downloaded up to 2 more times, after 1.5 s and 3 s, bypassing the browser cache (the first download may come from it). If it stays unreadable it is listed in `failed` as `unreadable receipt (no header)`. After 5 unreadable receipts in a row, these extra downloads are skipped for the rest of the run.
 - **Columns by x-coordinate:** `name < 240`, `qty < 290`, `price < 350`, `promo < 410`, `total < 470`, `extra >= 470` (`#` = points only, no discount).
 - `Rabatt …` lines belong to the preceding item (`item_discount`); `Bon …` lines are Supercard Bons (`bon`); returns have negative quantity and total.
 
